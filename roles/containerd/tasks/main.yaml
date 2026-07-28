@@ -1,0 +1,60 @@
+---
+- name: Install dnf-plugins-core
+  ansible.builtin.dnf:
+    name: dnf-plugins-core
+    state: present
+
+- name: Add Docker CE repository
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/rhel/docker-ce.repo
+    dest: /etc/yum.repos.d/docker-ce.repo
+    mode: '0644'
+
+- name: Update DNF cache
+  ansible.builtin.dnf:
+    update_cache: yes
+
+- name: Install containerd.io
+  dnf:
+    name: containerd.io
+    state: present
+
+- name: Create containerd.conf 
+  file:
+    path: /etc/containerd 
+    state: directory
+
+- name: Copy config.toml 
+  copy:
+    src: files/config.toml
+    dest: /etc/containerd/config.toml
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create containerd.conf 
+  file:
+    path: /etc/modules-load.d/containerd.conf
+    state: touch
+
+- name: add line to containerd.conf
+  lineinfile:
+    path: /etc/modules-load.d/containerd.conf
+    line: "{{ item }}"
+    create: yes
+  with_items:
+    - overlay
+    - br_netfilter
+
+- name: modprod
+  modprobe:
+    name: "{{ item }}"
+  with_items: 
+    - overlay
+    - br_netfilter
+
+- name: Enable containerd
+  service:
+    name: containerd
+    enabled: yes
+    state: restarted

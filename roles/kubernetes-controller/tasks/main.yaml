@@ -1,0 +1,119 @@
+---
+- name: Open port 6443, 2379-2380 and 10250-10252 firewalld
+  ansible.posix.firewalld:
+    port: "{{ item }}"
+    permanent: true
+    state: enabled
+    immediate: true
+  with_items: 
+    - 6443/tcp
+    - 2379-2380/tcp
+    - 10250/tcp
+    - 10257/tcp
+    - 10259/tcp
+
+- name: Allow "{{ CIDR }}" in trusted zone
+  ansible.posix.firewalld:
+    zone: trusted
+    source: "{{ CIDR }}"
+    state: enabled
+    permanent: true
+    immediate: true
+
+- name: Allow "{{ HOST_CIDR }}" in trusted zone
+  ansible.posix.firewalld:
+    zone: trusted
+    source: "{{ HOST_CIDR }}"
+    state: enabled
+    permanent: true
+    immediate: true
+
+- name: Reload firewalld
+  ansible.builtin.service:
+    name: firewalld
+    state: reloaded
+
+- name: Bootstrep kubernetes
+  command:  sudo kubeadm init --control-plane-endpoint "{{ KUBE_DNS }}:6443" --pod-network-cidr "{{ CIDR }}" --upload-certs
+  delegate_to: "{{ groups.kube_master[0] }}"
+  run_once: true
+
+- name: Create dir /root/.kube
+  file:
+    path: /root/.kube
+    state: directory
+    mode: '0755'
+  delegate_to: "{{ groups.kube_master[0] }}"
+  run_once: true
+
+- name: Copy admin.conf to .kube
+  command: sudo cp /etc/kubernetes/admin.conf $HOME/.kube/config
+  delegate_to: "{{ groups.kube_master[0] }}"
+  run_once: true
+
+- name: Copy kubernetes_controller.sh file to first master 
+  copy: 
+    src: ./files/kubeadm_controller.sh 
+    dest: /root/kubeadm_controller.sh 
+    mode: '0777'
+  delegate_to: "{{ groups.kube_master[0] }}"
+  run_once: true
+
+- name: Execut kubeadm controller
+  command: sh /root/kubeadm_controller.sh
+  register: kube_join_controller
+  delegate_to: "{{ groups.kube_master[0] }}"
+  run_once: true
+
+- name: Write kube_join_controller output to /root/kube-join-command.sh 
+  copy:
+    content: "{{ kube_join_controller.stdout }}"
+    dest: /root/kubeadm-join-command.sh
+    owner: root
+    group: root
+    mode: '0777'
+  delegate_to: "{{ item }}"
+  when: inventory_hostname != groups['kube_master'][0]
+  with_items: "{{ groups['kube_master'] }}"
+
+- name: Copy kubernetes_worker.sh to first master node  
+  copy: 
+    src: ./files/kubeadm_worker.sh 
+    dest: /root/kubeadm_worker.sh 
+    mode: '0777'
+  delegate_to: "{{ groups.kube_master[0] }}"
+  run_once: true
+
+- name: Execut /root/kubeadm_worker.sh
+  command: sh /root/kubeadm_worker.sh
+  register: kube_join_worker
+  delegate_to: "{{ groups.kube_master[0] }}"
+  run_once: true
+
+- name: Write kubeadm worker join command to /tmp/kubeadm-join-worker.sh on all worker
+  copy:
+    content: "{{ kube_join_worker.stdout }}"
+    dest: /tmp/kubeadm-join-worker.sh
+    owner: root
+    group: root
+    mode: '0777'
+  delegate_to: "{{ item }}"
+  with_items: "{{ groups['kube_worker'] }}"
+
+- name: Fetch kubeconfig to /tmp
+  fetch:
+    src: /root/.kube/config
+    dest: /tmp/kubeconfig
+    flat: true
+  delegate_to: "{{ groups['kube_master'][0] }}"
+  become: true
+
+- name: Remove kubeadm files
+  file:
+    path: "{{ item }}"
+    state: absent
+  with_items:
+    - /root/kubeadm_controller.sh
+    - /root/kubeadm-join-command.sh
+    - /root/kubeadm_worker.sh
+  delegate_to: "{{ groups.kube_master[0] }}"

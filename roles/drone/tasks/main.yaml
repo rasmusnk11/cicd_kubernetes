@@ -1,0 +1,110 @@
+- name: Create token in Gitea
+  ansible.builtin.uri:
+    url: "https://{{ GITEA_DOMAIN }}/api/v1/users/{{ GITEA_USER }}/tokens"
+    method: POST
+    body_format: json
+    body:
+      name: "ansible-created-token" 
+      scopes: 
+        - "all"
+    user: "{{ GITEA_USER }}" 
+    password: "{{ GITEA_PWD }}" 
+    force_basic_auth: yes
+    headers:
+      Content-Type: "application/json"
+      X-Gitea-OTP: "{{ gitea_otp_code | default(omit) }}"
+    validate_certs: no
+    return_content: yes
+    status_code: 201
+  register: token_result
+
+- name: Create OAuth2 
+  ansible.builtin.uri:
+    url: https://{{ GITEA_DOMAIN }}/api/v1/user/applications/oauth2
+    method: POST
+    status_code: 201
+    headers:
+      Authorization: "Bearer {{ token_result.json.sha1 }}"
+      Content-Type: "application/json"
+    body:
+      confidential_client: true
+      name: "Drone"
+      redirect_uris:
+        - "https://{{ DRONE_SERVER_HOST }}/login"
+      skip_secondary_authorization: true
+    body_format: json
+    return_content: yes
+    validate_certs: no
+  register: api_response
+
+- name: Install openssl
+  dnf:
+    name: openssl
+    state: present
+
+- name: Generate hex 
+  ansible.builtin.command: openssl rand -hex 16
+  register: random_hex
+  changed_when: false 
+
+- name: Create directory drone folders
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - /mnt/drone/
+    - /var/drone_cert/
+
+- name: Add nfs share to fstab
+  lineinfile:
+    path: /etc/fstab
+    line: "{{ NFS_SERVER }}:{{ NFS_SHARE_DRONE }}    /mnt/drone    nfs    defaults    0 0"
+
+- name: Daemon-reload
+  command: systemctl daemon-reload
+
+- name: Mount -a
+  command: mount -a
+
+- name: Gather facts
+  setup:
+  tags: share
+
+- name: Check if /mnt/drone is mounted
+  debug:
+    msg: "/mnt/drone is mounted from {{ mount.device }} (fstype: {{ mount.fstype }})"
+  loop: "{{ ansible_mounts }}"
+  loop_control:
+    loop_var: mount
+  when: mount.mount == '/mnt/drone'
+
+- name: Drone template
+  template:
+    src: templates/docker-compose.yaml
+    dest: /root/docker-compose.yaml
+  
+- name: Copy cert 
+  copy:
+    src: "{{ DRONE_CERT_PATH }}"
+    dest: /var/drone_cert/
+    mode: '0755'
+
+- name: Configure docker daemon
+  ansible.builtin.template:
+    src: templates/daemon.json
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Restart docker
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted
+
+- name: docker compose up  
+  command:
+    cmd: docker compose up -d
+  args:
+    chdir: /root/

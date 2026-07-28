@@ -1,0 +1,108 @@
+- name: Add gitea user
+  ansible.builtin.user:
+    name: gitea
+
+- name: docker-compose.yml 
+  template:
+    src: templates/docker-compose.yaml
+    dest: /root/docker-compose.yaml
+
+- name: Create dir
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - /mnt/gitea
+    - /mnt/mysql
+    - /var/nginx
+    - /var/nginx/gitea
+
+- name: Add nfs share to fstab
+  lineinfile:
+    path: /etc/fstab
+    line: "{{ item }}"
+  loop:
+    - "{{ NFS_SERVER }}:{{ NFS_SHARE_GITEA }}    /mnt/gitea    nfs    defaults    0 0"
+    - "{{ NFS_SERVER }}:{{ NFS_SHARE_MYSQL }}    /mnt/mysql    nfs    defaults    0 0"
+
+- name: Daemon-reload
+  command: systemctl daemon-reload
+
+- name: Mount -a
+  command: mount -a
+
+- name: Gather facts
+  setup:
+
+- name: Check if /mnt/gitea is mounted
+  debug:
+    msg: "/mnt/gitea is mounted from {{ mount.device }} (fstype: {{ mount.fstype }})"
+  loop: "{{ ansible_mounts }}"
+  loop_control:
+    loop_var: mount
+  when: mount.mount == '/mnt/gitea'
+
+- name: Set fact if /mnt/mysql is mounted
+  set_fact:
+    mysql_mounted: true
+  when: ansible_mounts | selectattr('mount', 'equalto', '/mnt/mysql') | list | length > 0
+
+- name: Fail if not mounted
+  fail:
+    msg: "/mnt/mysql is NOT mounted!"
+  when: not mysql_mounted | default(false)
+
+- name: Copy cert
+  copy:
+    src: "{{ GITEA_CERT }}"
+    dest: /var/nginx/gitea/
+    mode: "0755"
+
+- name: Copy nginx configs
+  template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+  loop:
+    - src: templates/default.conf
+      dest: /var/nginx/default.conf
+    - src: templates/proxy.conf
+      dest: /var/nginx/proxy.conf
+    - src: templates/ssl.conf
+      dest: /var/nginx/ssl.conf
+
+- name: docker compose up  
+  command:
+    cmd: docker compose up -d
+  args:
+    chdir: /root/
+
+- name: sleep
+  shell: 
+    cmd: | 
+      sleep 300 
+
+- name: docker compose restart
+  shell:
+    cmd: | 
+      docker compose down && \
+      docker compose up -d && \
+      sleep 60
+  args:
+    chdir: /root/
+
+- name: Create Gitea admin user
+  ansible.builtin.shell:
+    cmd: |
+      docker exec -u git gitea \
+        /app/gitea/gitea admin user create \
+          --username "{{ GITEA_USER }}" \
+          --admin \
+          --password "{{ GITEA_PWD }}" \
+          --email "{{ GITEA_EMAIL }}" \
+          -c /data/gitea/conf/app.ini
+  args:
+    executable: /bin/bash
+  register: gitea_admin_result
+  changed_when: true
+  failed_when: gitea_admin_result.rc != 0 and 'already exists' not in gitea_admin_result.stderr

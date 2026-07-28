@@ -1,0 +1,45 @@
+---
+- name: Open port 10250 and 30000-32767 firewalld
+  ansible.posix.firewalld:
+    port: "{{ item }}"
+    permanent: true
+    state: enabled
+    immediate: true
+  with_items: 
+    - 10250/tcp
+    - 30000-32767/tcp
+    - 30000-32767/udp
+    - 10256/tcp
+
+- name: Allow "{{ CIDR }}" in trusted zone
+  ansible.posix.firewalld:
+    zone: trusted
+    source: "{{ CIDR }}"
+    state: enabled
+    permanent: true
+    immediate: true
+
+- name: Allow "{{ HOST_CIDR }}" in trusted zone
+  ansible.posix.firewalld:
+    zone: trusted
+    source: "{{ HOST_CIDR }}"
+    state: enabled
+    permanent: true
+    immediate: true
+
+- name: Reload firewalld
+  ansible.builtin.service:
+    name: firewalld
+    state: reloaded
+
+- name: Join kubernetes worker
+  command: sh /tmp/kubeadm-join-worker.sh
+
+- name: Remove kubeadm files
+  file:
+    path: "{{ item }}"
+    state: absent
+  with_items:
+    - /root/kubeadm_controller.sh
+    - /root/kubeadm-join-command.sh
+    - /root/kubeadm_worker.sh

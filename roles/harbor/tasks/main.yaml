@@ -1,0 +1,103 @@
+- name: Install openssl packaget
+  dnf:
+    name: openssl
+    state: present
+
+- name: Download harbor
+  get_url:
+    url: https://github.com/goharbor/harbor/releases/download/v{{ HARBOR_VERSION }}/harbor-offline-installer-v{{ HARBOR_VERSION }}.tgz
+    dest: /root/harbor-offline-installer-v{{ HARBOR_VERSION }}.tgz
+    mode: "0440"
+
+- name: Extract .tgz 
+  ansible.builtin.unarchive:
+    src: /root/harbor-offline-installer-v{{ HARBOR_VERSION }}.tgz
+    dest: /root/ 
+    remote_src: yes 
+
+- name: Create harbor need dir
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - /mnt/harbor/
+    - /data/cert/
+    - /etc/docker/certs.d/harbor/
+
+- name: Copy .key
+  template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0777"
+  loop:
+    - src: "{{ HARBOR_CERT_PATH }}/{{ HARBOR_CERT_KEY }}"
+      dest: /data/cert/harbor.key
+    - src: "{{ HARBOR_CERT_PATH }}/{{ HARBOR_CERT_KEY }}"
+      dest: /etc/docker/certs.d/harbor/harbor.key
+
+- name: Copy .cert 
+  copy:
+    src: "{{ HARBOR_CERT_PATH }}/{{ HARBOR_CERT_CERT }}"
+    dest: "{{ item }}"
+    mode: "0777"
+  loop:
+    - /data/cert/harbor.crt
+    - /etc/docker/certs.d/harbor/harbor.cert
+
+- name: Copy ca.crt 
+  copy:
+    src: "{{ HARBOR_CERT_PATH }}/{{ HARBOR_CA }}"
+    dest: /etc/docker/certs.d/harbor/ca.crt
+    mode: "0777"
+
+- name: Add nfs share to fstab
+  lineinfile:
+    path: /etc/fstab
+    line: "{{ item }}"
+  loop:
+    - "{{ NFS_SERVER }}:{{ NFS_SHARE_HARBOR }}    /mnt/harbor    nfs    defaults    0 0"
+
+- name: Daemon-reload
+  command: systemctl daemon-reload
+
+- name: Mount -a
+  command: mount -a
+
+- name: Gather facts
+  setup:
+
+- name: Check if /mnt/harbor is mounted
+  debug:
+    msg: "/mnt/harbor is mounted from {{ mount.device }} (fstype: {{ mount.fstype }})"
+  loop: "{{ ansible_mounts }}"
+  loop_control:
+    loop_var: mount
+  when: mount.mount == '/mnt/harbor'
+
+- name: Copy harbor.yaml
+  template:
+    src: templates/harbor.yaml
+    dest: /root/harbor/harbor.yml
+
+- name: Run prepare
+  command: /root/harbor/prepare
+
+- name: Run install.sh
+  shell: /root/harbor/install.sh && sleep 120
+
+- name: Create project
+  uri:
+    url: "https://{{ HABROR_DOMAIN }}/api/v2.0/projects"
+    method: POST
+    user: "admin"
+    password: "{{ HABROR_ADMIN_PWD }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      project_name: "test"
+      public: false
+    status_code:
+      - 201
+      - 409

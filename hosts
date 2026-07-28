@@ -1,0 +1,23 @@
+[gitea]
+10.10.20.61
+
+[drone]
+10.10.20.62 
+
+[harbor]
+10.10.20.63
+
+[haproxy]
+10.10.20.31 ipv4=10.10.20.31 keepalived_state=MASTER keepalived_priority=101
+10.10.20.32 ipv4=10.10.20.32 keepalived_state=BACKUP keepalived_priority=100
+
+[kube_master]
+#Rember to write the ip address of the master nodes
+10.10.20.41 ipv4=10.10.20.41
+10.10.20.42 ipv4=10.10.20.42
+10.10.20.43 ipv4=10.10.20.43
+
+[kube_worker]
+10.10.20.51
+10.10.20.52
+10.10.20.53

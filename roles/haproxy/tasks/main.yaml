@@ -1,0 +1,43 @@
+---
+- name: Install HAproxy 
+  dnf:
+    name: 
+      - python3-libsemanage
+      - python3-policycoreutils    
+      - haproxy
+    state: present
+    update_cache: yes
+
+- name: Config haproxy
+  template:
+    src: ../templates/haproxy.cfg
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+
+- name: Allow HAProxy to connect to any port
+  ansible.posix.seboolean:
+    name: haproxy_connect_any
+    state: true
+    persistent: true
+
+- name: Enable non-local bind for HAProxy VIP
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_nonlocal_bind
+    value: "1"
+    state: present
+    sysctl_file: /etc/sysctl.d/99-haproxy.conf
+    reload: true
+
+- name: Enable HAproxy  
+  service:
+    name: haproxy
+    enabled: yes
+    state: reloaded
+
+- name: Open TCP port 6443 in firewalld
+  ansible.posix.firewalld:
+    port: 6443/tcp
+    permanent: true
+    state: enabled
+    immediate: true

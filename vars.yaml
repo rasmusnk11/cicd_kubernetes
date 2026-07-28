@@ -1,0 +1,47 @@
+NFS_SERVER: 10.10.10.10 # IP of the nfs server
+NFS_SHARE_GITEA: /path/to/gitea # Share on nfs server 
+NFS_SHARE_MYSQL: /path/to/mysql # Share on nfs server
+NFS_SHARE_DRONE: /path/to/drone # Share on nfs server
+NFS_SHARE_HARBOR: /path/to/harbor	# Share on nfs server
+
+GITEA_USER: user # Gitea user
+GITEA_PWD: Change1234! # Gitea user password
+GITEA_EMAIL: test@test.com # Gitea user email
+GITEA_DB_PWD: Change1234! # Password for db on db server
+GITEA_CERT:  /home/name/Documents/cicd_kubenretes/cert/gitea/ # Where the certificate files located locally for gitea
+GITEA_CERT_KEY: gitea.key # The name of the key
+GITEA_CERT_CRT: gitea.crt # The name of the crt file
+GITEA_DOMAIN: gitea.test.com # FQDN for gitea server
+MYSQL_ROOT_PWD: Change1234! # Root password
+SSH_KEY: ... # Public ssh cert
+GITEA_VERSION: 1.25.3 # Version of gitea
+MYSQL_VERSION: 8 # mysql server version
+NGINX_VERSION: 1.29.4 # Nginx version for nginx proxy
+
+DRONE_CERT_PATH: /home/name/Documents/master_project/cicd_kubenretes/cert/drone/ # Where the certificate files located locally for drone
+DRONE_SERVER_HOST: drone.test.com # FQDN for drone
+DRONE_CERT_KEY: drone.key # The name of the key file
+DRONE_CERT_CRT: drone.crt #The name of the cert file
+DRONE_VERSION: 2.26.0 # Version of drone
+DRONE_RUNNER_VERSION: 1.8 # Version of drone runner
+
+HARBOR_VERSION: 2.14.1 # Harbor version
+HARBOR_CERT_PATH: /home/name/Documents/master_project/cicd_kubenretes/cert/harbor/ # Where the certificate files located locally for harbor
+HABROR_DOMAIN: harbor.test.com # FQDN for harbor
+HARBOR_CERT_KEY: harbor.key # The name of the key file
+HARBOR_CERT_CRT: harbor.crt # The name of the crt file
+HARBOR_CERT_CERT: harbor.cert # The name of the cert file
+HARBOR_CA: ca.crt # The name of the ca file
+HABROR_ADMIN_PWD: Change1234! # Harbor admin password
+HARBOR_DB_PWD: Change1234! # Harbor DB password
+
+CIDR: 10.0.0.0/8 # The network and cider for kubernetes network
+HOST_CIDR: 10.10.20.0/8 # The network and cider for the controller/master and worker nodes
+KUBE_VER: v1.36 # Kubernetes version
+KUBE_DNS: kube-master.test.com # FQDN for kubernetes
+VIP: 10.10.20.10 # The virtual ip address for keepalived 
+CALICO_VERS: v3.32.0 # Calico version 
+ARGOCD_VERS: v3.4.3 # Argocd version
+METALLB_VERS: v0.16.1 # Metallb version
+metallb_ip_ranges: # The range of ip address used for metallb, used for external ip
+  - 10.10.20.100-10.10.20.250

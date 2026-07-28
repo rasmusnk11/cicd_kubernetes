@@ -1,0 +1,579 @@
+- name: Create repo in gitea
+  uri:
+    url: "https://{{ GITEA_DOMAIN }}/api/v1/user/repos"
+    method: POST
+    user: "{{ GITEA_USER }}" 
+    password: "{{ GITEA_PWD }}" 
+    force_basic_auth: true
+    validate_certs: false
+    headers:
+      Content-Type: "application/json"
+    body_format: json
+    body:
+      name: "drone_test"
+      private: true
+      auto_init: true
+      description: "Created by Ansible"
+    status_code: [201, 409]
+
+- name: Add ssh key to gitea 
+  ansible.builtin.uri:
+    url: "https://{{ GITEA_DOMAIN }}/api/v1/admin/users/{{ GITEA_USER }}/keys"
+    method: POST
+    user: "{{ GITEA_USER }}" 
+    password: "{{ GITEA_PWD }}" 
+    force_basic_auth: true
+    validate_certs: false
+    headers:
+      Content-Type: "application/json"
+    body_format: json
+    body:
+      title: "{{ GITEA_USER }}"
+      key: "{{ SSH_KEY }}"
+    status_code: [201, 422]
+
+- name: Create token in Gitea
+  ansible.builtin.uri:
+    url: "https://{{ GITEA_DOMAIN }}/api/v1/users/{{ GITEA_USER }}/tokens"
+    method: POST
+    body_format: json
+    body:
+      name: "git-push" 
+      scopes: 
+        - "all"
+    user: "{{ GITEA_USER }}" 
+    password: "{{ GITEA_PWD }}" 
+    force_basic_auth: yes
+    headers:
+      Content-Type: "application/json"
+      X-Gitea-OTP: "{{ gitea_otp_code | default(omit) }}"
+    validate_certs: no
+    return_content: yes
+    status_code: 201
+  register: token_result
+  no_log: true   
+
+- name: Clone repo
+  ansible.builtin.git:
+    repo: "https://{{ GITEA_USER }}:{{ token_result.json.sha1 }}@{{ GITEA_DOMAIN }}/{{ GITEA_USER }}/drone_test.git"
+    dest: /tmp/test
+    version: main
+  environment:
+    GIT_SSL_NO_VERIFY: "true"
+
+- name: Copy multiple files
+  copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  with_items:
+    - { src: './files/Dockerfile', dest: '/tmp/test/Dockerfile', mode: '0644' }
+    - { src: './files/index.html', dest: '/tmp/test/index.html', mode: '0644' }
+
+- name: Copy .drone.yml
+  template:
+    src: "templates/.drone.yml"
+    dest: "/tmp/test/.drone.yml"
+    mode: "0644"
+
+- name: Create a directory if it does not exist
+  ansible.builtin.file:
+    path: "/tmp/test/argocd"
+    state: directory
+    mode: '0644'
+
+- name: Copy .drone.yml
+  template:
+    src: "templates/nginx.yaml"
+    dest: "/tmp/test/argocd/nginx.yaml"
+    mode: "0644"
+
+- name: Add files to git
+  ansible.builtin.command: git add "{{ item }}"
+  args:
+    chdir: /tmp/test/
+  with_items:
+    - /tmp/test/Dockerfile
+    - /tmp/test/index.html
+    - /tmp/test/.drone.yml
+    - /tmp/test/argocd
+    - /tmp/test/argocd/nginx.yaml
+
+- name: Set git user name
+  ansible.builtin.command:
+    cmd: git config user.name "{{ GITEA_USER }}"
+  args:
+    chdir: /tmp/test
+
+- name: Set git user email
+  ansible.builtin.command:
+    cmd: git config user.email "{{ GITEA_EMAIL }}"
+  args:
+    chdir: /tmp/test
+
+- name: Commit changes
+  ansible.builtin.command: git commit -m "Automated commit from Ansible"
+  args:
+    chdir: /tmp/test
+  register: commit_result
+  failed_when: commit_result.rc not in [0,1]
+
+- name: Push changes
+  ansible.builtin.command: git push origin main
+  args:
+    chdir: /tmp/test
+  environment:
+    GIT_SSL_NO_VERIFY: "true"
+
+- name: Remove directory
+  file:
+    path: /tmp/test
+    state: absent
+
+- name: Sync Drone repo
+  ansible.builtin.uri:
+    url: "https://{{ DRONE_SERVER_HOST }}/api/user/repos"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ drone_token }}"
+    body_format: json
+    body: {}
+    validate_certs: false
+    status_code: 200
+  register: drone_sync
+  changed_when: true
+
+- name: Sync user repo
+  ansible.builtin.uri:
+    url: "https://{{ DRONE_SERVER_HOST }}/api/user/repos"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ drone_token }}"
+      Content-Type: "application/json"
+    status_code: [200, 204]
+    validate_certs: false
+  register: sync_result
+
+- name: Enable repo drone_test
+  ansible.builtin.uri:
+    url: "https://{{ DRONE_SERVER_HOST }}/api/repos/{{ GITEA_USER }}/drone_test"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ drone_token }}"
+    status_code: [200, 409]
+    body_format: json
+    body: {}
+    validate_certs: false
+  register: enable_result
+
+- name: Show enable result
+  ansible.builtin.debug:
+    msg: "Repo enabled: {{ enable_result.json | default(enable_result) }}"
+
+- name: Create harbor_username secret
+  ansible.builtin.uri:
+    url: "https://{{ DRONE_SERVER_HOST }}/api/repos/{{ GITEA_USER }}/drone_test/secrets"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ drone_token }}"
+    body_format: json
+    body:
+      name: harbor_username
+      data: "admin"
+    validate_certs: false
+  when: "'harbor_username' not in (drone_secrets.json | default([]) | map(attribute='name') | list)"
+
+- name: Create harbor_password secret
+  ansible.builtin.uri:
+    url: "https://{{ DRONE_SERVER_HOST }}/api/repos/{{ GITEA_USER }}/drone_test/secrets"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ drone_token }}"
+    body_format: json
+    body:
+      name: harbor_password
+      data: "{{ HABROR_ADMIN_PWD }}"
+    validate_certs: false
+  no_log: true
+  when: "'harbor_password' not in (drone_secrets.json | default([]) | map(attribute='name') | list)"
+
+- name: Trigger new build
+  ansible.builtin.uri:
+    url: "https://{{ DRONE_SERVER_HOST }}/api/repos/{{ GITEA_USER }}/drone_test/builds"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ drone_token }}"
+    status_code: 200
+    body_format: json
+    body: {}
+    validate_certs: false
+  register: build_result
+
+- name: Show build info
+  ansible.builtin.debug:
+    msg: "Build triggered - Number: {{ build_result.json.number | default('unknown') }}"
+
+- name: Wait for build to complete
+  ansible.builtin.uri:
+    url: "https://{{ DRONE_SERVER_HOST }}/api/repos/{{ GITEA_USER }}/drone_test/builds/{{ build_result.json.number }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ drone_token }}"
+    validate_certs: false
+    return_content: true
+  register: build_status
+  until: build_status.json.status not in ['pending', 'running']
+  retries: 60
+  delay: 10
+  changed_when: false
+
+- name: Show final build status
+  ansible.builtin.debug:
+    msg: >
+      Build #{{ build_status.json.number }} finished with status: {{ build_status.json.status }}
+      (took {{ (build_status.json.finished - build_status.json.started) | default('N/A') }} seconds)
+
+- name: Fail if build not succeed
+  ansible.builtin.fail:
+    msg: "Drone build #{{ build_status.json.number }} failed with status '{{ build_status.json.status }}'"
+  when: build_status.json.status != 'success'
+
+- name: Install prerequisites for Kubernetes APT repository
+  apt:
+    update_cache: yes
+    package:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - gnupg
+    state: present
+
+- name: Ensure keyrings directory exists
+  file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+
+- name: Download Kubernetes APT repository signing key
+  ansible.builtin.shell: |
+    curl -fsSL https://pkgs.k8s.io/core:/stable:/{{ KUBE_VER }}/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  args:
+    creates: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  changed_when: false
+
+- name: Set permissions on Kubernetes GPG key
+  file:
+    path: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+    mode: '0644'
+
+- name: Add Kubernetes APT repository
+  blockinfile:
+    path: /etc/apt/sources.list.d/kubernetes.list
+    create: yes
+    mode: '0644'
+    block: |
+      deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/{{ KUBE_VER }}/deb/ /
+    marker: "# {mark} Kubernetes repository"
+
+- name: Update APT cache after adding Kubernetes repository
+  apt:
+    update_cache: yes
+
+- name: Install kubectl
+  apt:
+    name: kubectl
+    state: present
+
+- name: Ensure ~/.kube directory exists on localhost
+  file:
+    path: "{{ ansible_user | default(lookup('env', 'HOME')) }}/.kube"
+    state: directory
+    mode: '0700'
+  delegate_to: localhost
+  become: false          # Important: no sudo needed locally
+  run_once: true
+
+- name: Ensure /root/.kube exists
+  delegate_to: localhost
+  become: true
+  file:
+    path: /root/.kube
+    state: directory
+    mode: '0700'
+
+- name: Ensure HOME/.kube exists
+  delegate_to: localhost
+  become: true
+  file:
+    path: "{{ lookup('env', 'HOME') }}/.kube"
+    state: directory
+    mode: '0700'
+
+- name: Copy kubeconfig into /root
+  delegate_to: localhost
+  become: true
+  copy:
+    src: /tmp/kubeconfig
+    dest: /root/.kube/config
+    mode: '0600'
+
+- name: Copy kubeconfig into HOME/.kube
+  delegate_to: localhost
+  become: false
+  copy:
+    src: /tmp/kubeconfig
+    dest: "{{ lookup('env', 'HOME') }}/.kube/config"
+    mode: '0600'
+
+- name: Apply Calico CRDs
+  kubernetes.core.k8s:
+    state: present
+    src: https://raw.githubusercontent.com/projectcalico/calico/{{ CALICO_VERS }}/manifests/v1_crd_projectcalico_org.yaml
+    validate_certs: false
+
+- name: Apply Tigera operator
+  kubernetes.core.k8s:
+    state: present
+    src: https://raw.githubusercontent.com/projectcalico/calico/{{ CALICO_VERS }}/manifests/tigera-operator.yaml
+    validate_certs: false
+
+- name: Apply Calico installation config
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: operator.tigera.io/v1
+      kind: Installation
+      metadata:
+        name: default
+      spec:
+        calicoNetwork:
+          ipPools:
+            - blockSize: 26
+              cidr: "{{ CIDR }}"
+              encapsulation: VXLANCrossSubnet
+              natOutgoing: Enabled
+              nodeSelector: all()
+
+- name: Apply MetalLB
+  kubernetes.core.k8s:
+    state: present
+    src: "https://raw.githubusercontent.com/metallb/metallb/{{ METALLB_VERS }}/config/manifests/metallb-native.yaml"
+
+- name: Wait for MetalLB controller
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: metallb-system
+    name: controller
+  register: metallb_controller
+  until: metallb_controller.resources[0].status.readyReplicas | default(0) > 0
+  retries: 30
+  delay: 10
+
+- name: Render MetalLB config
+  template:
+    src: metallb-config.yaml
+    dest: /tmp/metallb-system.yaml
+
+- name: Apply MetalLB config
+  command:
+    cmd: kubectl apply -f /tmp/metallb-system.yaml
+
+- name: Create argocd namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: argocd
+  run_once: true              
+
+- name: Install Argo CD
+  kubernetes.core.k8s:
+    state: present
+    namespace: argocd
+    src: https://raw.githubusercontent.com/argoproj/argo-cd/{{ ARGOCD_VERS }}/manifests/install.yaml
+    apply: true
+    server_side_apply:
+      field_manager: ansible
+      force_conflicts: true
+  run_once: true
+
+- name: Change argocd-server service type to LoadBalancer
+  kubernetes.core.k8s:
+    state: patched
+    kind: Service
+    namespace: argocd
+    name: argocd-server
+    definition:
+      spec:
+        type: LoadBalancer
+
+
+- name: Create Harbor pull secret
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: harbor-secret
+        namespace: default 
+      type: kubernetes.io/dockerconfigjson
+      data:
+        .dockerconfigjson: >-
+          {{
+            {
+              "auths": {
+                HABROR_DOMAIN: {
+                  "username": "admin",
+                  "password": HABROR_ADMIN_PWD,
+                  "email": GITEA_EMAIL,
+                  "auth": ("admin:" ~ HABROR_ADMIN_PWD) | b64encode
+                }
+              }
+            } | to_json | b64encode
+          }}
+
+- name: Register Gitea repository in ArgoCD
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: drone-test-repo
+        namespace: argocd
+        labels:
+          argocd.argoproj.io/secret-type: repository
+      type: Opaque
+      stringData:
+        name: test
+        type: git
+        url: "https://{{ GITEA_DOMAIN }}/{{ GITEA_USER }}/drone_test.git"
+        username: "{{ GITEA_USER }}"
+        password: "{{ GITEA_PWD }}"
+        insecure: "true"
+
+- name: Create ArgoCD TLS secret
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: argocd-server-tls
+        namespace: argocd
+      type: kubernetes.io/tls
+      data:
+        tls.crt: "{{ lookup('file', '../../cert/argocd/argocd.crt') | b64encode }}"
+        tls.key: "{{ lookup('file', '../../cert/argocd/argocd.key') | b64encode }}"
+
+- name: Install custom CA for Gitea
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: argocd-tls-certs-cm
+        namespace: argocd
+      data:
+        gitea.kristensencloud.dk: |
+          {{ lookup('file', '{{ HARBOR_CERT_PATH }}/ca.crt') }}
+
+- name: Change argocd-server service to LoadBalancer
+  kubernetes.core.k8s:
+    state: patched
+    kind: Service
+    namespace: argocd
+    name: argocd-server
+    definition:
+      spec:
+        type: LoadBalancer
+
+- name: Configure default service account
+  kubernetes.core.k8s:
+    state: present
+    merge_type:
+      - strategic-merge
+    definition:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: default
+        namespace: default
+      imagePullSecrets:
+        - name: harbor-creds
+
+- name: Create ArgoCD Application
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata:
+        name: test-pod
+        namespace: argocd
+      spec:
+        project: default
+        source:
+          repoURL: "https://{{ GITEA_DOMAIN }}/{{ GITEA_USER }}/drone_test.git"
+          targetRevision: HEAD
+          path: ./argocd/
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: default
+        syncPolicy:
+          automated:
+            prune: true
+            selfHeal: true
+          syncOptions:
+            - CreateNamespace=true
+
+- name: Wait for application to become healthy
+  kubernetes.core.k8s_info:
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    name: test-pod
+    namespace: argocd
+  register: app_status
+  until:
+    - app_status.resources | length > 0
+    - app_status.resources[0].status.health.status | default("") == "Healthy"
+    - app_status.resources[0].status.sync.status | default("") == "Synced"
+  retries: 30
+  delay: 10
+  
+- name: Delete token in Gitea
+  ansible.builtin.uri:
+    url: "https://{{ GITEA_DOMAIN }}/api/v1/users/{{ GITEA_USER }}/tokens/ansible-created-token"
+    method: DELETE
+    user: "{{ GITEA_USER }}"
+    password: "{{ GITEA_PWD }}"
+    force_basic_auth: yes
+    headers:
+      Content-Type: "application/json"
+      X-Gitea-OTP: "{{ gitea_otp_code | default(omit) }}"
+    validate_certs: no
+    status_code: 204
+    return_content: yes
+  no_log: true
+  register: delete_result 
+
+- name: Delete token in Gitea
+  ansible.builtin.uri:
+    url: "https://{{ GITEA_DOMAIN }}/api/v1/users/{{ GITEA_USER }}/tokens/git-push"
+    method: DELETE
+    user: "{{ GITEA_USER }}"
+    password: "{{ GITEA_PWD }}"
+    force_basic_auth: yes
+    headers:
+      Content-Type: "application/json"
+      X-Gitea-OTP: "{{ gitea_otp_code | default(omit) }}" 
+    validate_certs: no
+    status_code: 204
+    return_content: yes
+  no_log: true
+  register: delete_result

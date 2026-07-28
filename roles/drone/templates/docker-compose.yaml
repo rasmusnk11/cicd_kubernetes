@@ -1,0 +1,43 @@
+services:
+  drone:
+    image: drone/drone:{{ DRONE_VERSION }}
+    container_name: drone
+    environment:
+      - DRONE_GITEA_SERVER=https://{{ GITEA_DOMAIN }}
+      - DRONE_GITEA_CLIENT_ID={{ api_response.json.client_id }}
+      - DRONE_GITEA_CLIENT_SECRET={{ api_response.json.client_secret }}
+      - DRONE_RPC_SECRET={{ random_hex.stdout }}
+      - DRONE_SERVER_HOST={{ DRONE_SERVER_HOST }}
+      - DRONE_SERVER_PROTO=https
+      - DRONE_TLS_CERT=/var/drone_cert/{{ DRONE_CERT_CRT }}
+      - DRONE_TLS_KEY=/var/drone_cert/{{ DRONE_CERT_KEY }}
+      - DRONE_GITEA_SKIP_VERIFY=true
+      - DRONE_USER_CREATE=username:{{ GITEA_USER }},admin:true
+      - DRONE_GITEA_SKIP_VERIFY=true
+    restart: always
+    volumes:
+      - /mnt/drone:/data
+      - /var/drone_cert/:/var/drone_cert/
+    ports:
+      - "80:80"
+      - "443:443"
+
+  drone-runner:
+    image: drone/drone-runner-docker:{{ DRONE_RUNNER_VERSION }}
+    container_name: runner
+    restart: always
+    privileged: true
+    user: "0:0"
+    ports:
+      - "3000:3000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/drone_cert/ca/ca.crt:/etc/ssl/certs/gitea-ca.crt:ro
+    environment:
+      - DRONE_RPC_PROTO=https
+      - DRONE_RPC_HOST=drone
+      - DRONE_RPC_SECRET={{ random_hex.stdout }}
+      - DRONE_RPC_SKIP_VERIFY=true
+      - DRONE_RUNNER_CAPACITY=2
+      - DRONE_RUNNER_NAME=drone-runner
+      - DRONE_RUNNER_VOLUMES=/var/run/docker.sock:/var/run/docker.sock,/var/drone_cert/ca.crt:/etc/ssl/certs/gitea-ca.crt

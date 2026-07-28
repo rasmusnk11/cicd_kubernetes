@@ -1,0 +1,29 @@
+---
+- name: Create keepalived password
+  set_fact:
+    keep_pass: "{{ lookup('community.general.random_string', length=32, special=false) }}"
+  run_once: true
+
+- name: Install keepalived
+  dnf:
+    name: keepalived
+    state: present
+    update_cache: yes
+
+- name: Config Keekalived
+  template:
+    src: templates/keepalived.conf
+    dest: /etc/keepalived/keepalived.conf
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Enable Keekalived
+  service:
+    name: keepalived
+    enabled: yes
+
+- name: Restart Keekalived
+  service:
+    name: keepalived
+    state: reloaded

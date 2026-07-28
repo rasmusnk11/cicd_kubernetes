@@ -1,0 +1,94 @@
+- name: Basik setup
+  hosts: all
+  become: yes
+  roles:
+    - basik
+
+- name: Install docker
+  hosts: all:!haproxy:!kube_master:!kube_worker
+  become: yes
+  roles:
+    - docker
+
+- name: Setup gitea
+  hosts: gitea
+  become: yes
+  gather_facts: false
+  vars_files:
+    - vars.yaml
+  roles:
+    - gitea
+
+- name: Setup drone
+  hosts: drone
+  become: yes
+  gather_facts: false
+  vars_files:
+    - vars.yaml
+  roles:
+    - drone
+
+- name: Setup harbor
+  hosts: harbor
+  become: yes
+  gather_facts: false
+  vars_files:
+    - vars.yaml
+  roles:
+    - harbor
+
+- name: Haproxy
+  hosts: haproxy
+  become: yes
+  vars_files:
+    - vars.yaml
+  roles:
+    - keepalive
+    - haproxy
+
+- name: Kubernetes packet 
+  hosts: kube_master, kube_worker
+  become: yes
+  vars_files:
+    - vars.yaml  
+  roles:
+    - containerd
+    - kubernetes-install
+
+- name: Kubernetes boot
+  hosts: kube_master
+  become: yes
+  vars_files:
+    - vars.yaml 
+  roles:
+    - kubernetes-controller
+
+- name: Kubernetes controller join
+  hosts: kube_master, !kube_master[0]
+  become: yes
+  roles:
+    - kubernetes-controller-join
+
+- name: Kubernetes worker
+  hosts: kube_worker
+  become: yes
+  vars_files:
+    - vars.yaml
+  roles:
+    - kubernetes-worker
+
+- name: Setup verify
+  hosts: localhost
+  become: yes
+  vars_files:
+    - vars.yaml
+  vars_prompt:
+    - name: drone_token
+      prompt: "Instet drone token"
+      private: true
+
+    - name: ansible_become_pass
+      prompt: "Enter password for localhost"
+      private: yes
+  roles:
+    - verify
